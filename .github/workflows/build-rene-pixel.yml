@@ -17,7 +17,11 @@ jobs:
   build:
     name: Build RENE PIXEL V5 Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout repository
@@ -28,22 +32,32 @@ jobs:
         run: |
           set -euo pipefail
 
-          ZIP_FILE="RENE_PIXEL_V4_ADVANCED_ALIGNMENT.zip"
+          ZIP_FILE="RENE_PIXEL_V5_SCREEN_RECORD_ALIGNED.zip"
 
-          if [ ! -f "$ZIP_FILE" ]; then
+          if [ ! -s "$ZIP_FILE" ]; then
             echo "::error::Project ZIP not found: $ZIP_FILE"
+            echo "ZIP files in repository:"
             find . -maxdepth 3 -type f -iname '*.zip' -print || true
             exit 1
           fi
+
+          echo "Checking ZIP integrity..."
+          unzip -t "$ZIP_FILE"
 
           mkdir -p extracted
           unzip -q -o "$ZIP_FILE" -d extracted
 
           PROJECT_DIR="extracted/RENE_PIXEL_ANDROID_PROJECT"
 
-          if [ ! -f "$PROJECT_DIR/settings.gradle" ] || [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
-            echo "::error::Android project structure is incomplete."
-            find extracted -maxdepth 5 \( -name settings.gradle -o -name build.gradle \) -print
+          if [ ! -f "$PROJECT_DIR/settings.gradle" ] && [ ! -f "$PROJECT_DIR/settings.gradle.kts" ]; then
+            echo "::error::Project settings file not found."
+            find extracted -maxdepth 6 \( -name settings.gradle -o -name settings.gradle.kts \) -print
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "::error::App Gradle file not found."
+            find extracted -maxdepth 6 \( -name build.gradle -o -name build.gradle.kts \) -print
             exit 1
           fi
 
@@ -66,33 +80,40 @@ jobs:
         run: |
           set -euo pipefail
 
-          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-
           if [ ! -d "$ANDROID_HOME" ]; then
             echo "::error::Android SDK directory not found: $ANDROID_HOME"
             exit 1
           fi
 
-          SDKMANAGER="$(find "$ANDROID_HOME" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "::error::sdkmanager not found."
-            find "$ANDROID_HOME" -maxdepth 5 -type f -name sdkmanager -print || true
+            echo "::error::Android SDK manager not found."
+            find "$ANDROID_HOME" -maxdepth 6 -type f -name sdkmanager -print || true
             exit 1
           fi
 
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
 
-          echo "Using Android SDK: $ANDROID_HOME"
-          echo "Using SDK Manager: $SDKMANAGER"
+          echo "Android SDK: $ANDROID_HOME"
+          echo "SDK Manager: $SDKMANAGER"
+          "$SDKMANAGER" --version
 
       - name: Accept Android SDK licenses
         shell: bash
         run: |
           set -euo pipefail
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
+          LICENSE_STATUS=$?
+          set -o pipefail
+
+          if [ "$LICENSE_STATUS" -ne 0 ]; then
+            echo "::error::Android SDK license acceptance failed."
+            exit 1
+          fi
 
       - name: Install Android SDK packages
         shell: bash
@@ -103,6 +124,17 @@ jobs:
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
+
+      - name: Verify Android SDK installation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -d "$ANDROID_HOME/platform-tools"
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/build-tools/35.0.0"
+
+          echo "Android SDK packages verified."
 
       - name: Build Debug APK
         shell: bash
